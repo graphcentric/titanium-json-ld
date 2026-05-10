@@ -19,7 +19,6 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Map.Entry;
-import java.util.Objects;
 import java.util.Set;
 
 import com.apicatalog.jsonld.JsonLdError;
@@ -153,17 +152,11 @@ public final class NodeMapBuilder {
             if (list == null) {
 
                 // 4.1.1.
-                if (nodeMap.contains(activeGraph, activeSubject, activeProperty)) {
-
-                    final JsonArray activePropertyValue = nodeMap.get(activeGraph, activeSubject, activeProperty).asJsonArray();
-
-                    if (activePropertyValue.stream().noneMatch(e -> Objects.equals(e, element))) {
-                        nodeMap.set(activeGraph, activeSubject, activeProperty, JsonProvider.instance().createArrayBuilder(activePropertyValue).add(element).build());
-                    }
-
-                // 4.1.2.
-                } else {
+                if (!nodeMap.contains(activeGraph, activeSubject, activeProperty)) {
                     nodeMap.set(activeGraph, activeSubject, activeProperty, JsonProvider.instance().createArrayBuilder().add(JsonUtils.toJsonObject(elementObject)).build());
+
+                } else {
+                    nodeMap.appendUnique(activeGraph, activeSubject, activeProperty, element);
                 }
 
             // 4.2.
@@ -249,12 +242,7 @@ public final class NodeMapBuilder {
 
                 // 6.5.1.
                 if (nodeMap.contains(activeGraph, id, activeProperty)) {
-
-                    final JsonArray activePropertyValue = nodeMap.get(activeGraph, id, activeProperty).asJsonArray();
-
-                    if (activePropertyValue.stream().filter(JsonUtils::isObject).noneMatch(e -> Objects.equals(e.asJsonObject(), JsonUtils.toJsonObject(referencedNode)))) {
-                        nodeMap.set(activeGraph, id, activeProperty, JsonProvider.instance().createArrayBuilder(activePropertyValue).add(JsonUtils.toJsonObject(referencedNode)).build());
-                    }
+                    nodeMap.appendUnique(activeGraph, id, activeProperty, JsonUtils.toJsonObject(referencedNode));
 
                 // 6.5.2.
                 } else {
@@ -272,12 +260,7 @@ public final class NodeMapBuilder {
 
                     // 6.6.2.2.
                     if (nodeMap.contains(activeGraph, activeSubject, activeProperty)) {
-
-                        final JsonArray activePropertyValue = nodeMap.get(activeGraph, activeSubject, activeProperty).asJsonArray();
-
-                        if (activePropertyValue.stream().noneMatch(e -> Objects.equals(e, reference))) {
-                            nodeMap.set(activeGraph, activeSubject, activeProperty, JsonProvider.instance().createArrayBuilder(activePropertyValue).add(reference).build());
-                        }
+                        nodeMap.appendUnique(activeGraph, activeSubject, activeProperty, reference);
 
                     // 6.6.2.1.
                     } else {

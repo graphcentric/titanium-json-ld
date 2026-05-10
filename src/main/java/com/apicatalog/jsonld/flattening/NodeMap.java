@@ -15,29 +15,42 @@
  */
 package com.apicatalog.jsonld.flattening;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
+import java.util.function.Function;
 
 import com.apicatalog.jsonld.json.JsonProvider;
 import com.apicatalog.jsonld.json.JsonUtils;
 import com.apicatalog.jsonld.lang.Keywords;
 
+import jakarta.json.JsonArray;
 import jakarta.json.JsonArrayBuilder;
+import jakarta.json.JsonNumber;
+import jakarta.json.JsonObject;
+import jakarta.json.JsonString;
 import jakarta.json.JsonValue;
 
 public final class NodeMap {
 
+    private static final int DUPLICATE_INDEX_THRESHOLD = 32;
+
     private final Map<String, Map<String, Map<String, JsonValue>>> index;
+    private final Map<String, Map<String, Map<String, Set<JsonValue>>>> valueIndex;
 
     private final BlankNodeIdGenerator generator = new BlankNodeIdGenerator();
 
     public NodeMap() {
         this.index = new LinkedHashMap<>();
         this.index.put(Keywords.DEFAULT, new LinkedHashMap<>());
+        this.valueIndex = new LinkedHashMap<>();
     }
 
     public void set(String graphName, String subject, String property, JsonValue value) {
@@ -50,6 +63,44 @@ public final class NodeMap {
             .computeIfAbsent(graphName, x -> new LinkedHashMap<>())
             .computeIfAbsent(subject, x -> new LinkedHashMap<>())
             .put(property, value);
+
+        updateExistingValueIndex(graphName, subject, property, value);
+    }
+
+    public boolean appendUnique(String graphName, String subject, String property, JsonValue value) {
+
+        final JsonValue current = get(graphName, subject, property);
+
+        if (current == null) {
+            set(graphName, subject, property, JsonProvider.instance().createArrayBuilder().add(value).build());
+            return true;
+        }
+
+        if (current instanceof JsonArray) {
+
+            final JsonArray array = (JsonArray) current;
+
+            if (!hasValueIndex(graphName, subject, property)) {
+                if (array.contains(value)) {
+                    return false;
+                }
+
+                if (array.size() < DUPLICATE_INDEX_THRESHOLD) {
+                    return appendValue(graphName, subject, property, current, value);
+                }
+            }
+
+            final Set<JsonValue> values = valueIndex(graphName, subject, property);
+
+            if (!values.add(value)) {
+                return false;
+            }
+
+        } else if (Objects.equals(current, value)) {
+            return false;
+        }
+
+        return appendValue(graphName, subject, property, current, value);
     }
 
     public JsonValue get(String graphName, String subject, String property) {
@@ -163,8 +214,186 @@ public final class NodeMap {
         return index.containsKey(id);
     }
 
+    private boolean appendValue(String graphName, String subject, String property, JsonValue current, JsonValue value) {
+
+        final MutableJsonArray updated;
+
+        if (current instanceof MutableJsonArray) {
+            updated = (MutableJsonArray) current;
+
+        } else {
+            updated = new MutableJsonArray(JsonUtils.toJsonArray(current));
+            index.get(graphName).get(subject).put(property, updated);
+        }
+
+        updated.add(value);
+        return true;
+    }
+
+    private Set<JsonValue> valueIndex(String graphName, String subject, String property) {
+        return valueIndex
+                .computeIfAbsent(graphName, x -> new LinkedHashMap<>())
+                .computeIfAbsent(subject, x -> new LinkedHashMap<>())
+                .computeIfAbsent(property, x -> seedValueIndex(graphName, subject, property));
+    }
+
+    private boolean hasValueIndex(String graphName, String subject, String property) {
+        return Optional.ofNullable(valueIndex.get(graphName))
+                .map(graph -> graph.get(subject))
+                .map(properties -> properties.containsKey(property))
+                .orElse(false);
+    }
+
+    private Set<JsonValue> seedValueIndex(String graphName, String subject, String property) {
+        final Set<JsonValue> values = new LinkedHashSet<>();
+        final JsonValue current = get(graphName, subject, property);
+
+        if (current instanceof JsonArray) {
+            final JsonArray array = (JsonArray) current;
+            values.addAll(array);
+
+        } else if (current != null) {
+            values.add(current);
+        }
+
+        return values;
+    }
+
+    private void updateExistingValueIndex(String graphName, String subject, String property, JsonValue value) {
+
+        final Map<String, Map<String, Set<JsonValue>>> graphIndex = valueIndex.get(graphName);
+        if (graphIndex == null) {
+            return;
+        }
+
+        final Map<String, Set<JsonValue>> subjectIndex = graphIndex.get(subject);
+        if (subjectIndex == null) {
+            return;
+        }
+
+        final Set<JsonValue> values = subjectIndex.get(property);
+        if (values == null) {
+            return;
+        }
+
+        values.clear();
+
+        if (value instanceof JsonArray) {
+            final JsonArray array = (JsonArray) value;
+            values.addAll(array);
+
+        } else if (value != null) {
+            values.add(value);
+        }
+    }
+
     @Override
     public String toString() {
         return Objects.toString(index);
+    }
+
+    private static final class MutableJsonArray extends ArrayList<JsonValue> implements JsonArray {
+
+        private static final long serialVersionUID = 1L;
+
+        MutableJsonArray(JsonArray values) {
+            super(values.size() + 1);
+            addAll(values);
+        }
+
+        @Override
+        public JsonObject getJsonObject(int index) {
+            return (JsonObject) get(index);
+        }
+
+        @Override
+        public JsonArray getJsonArray(int index) {
+            return (JsonArray) get(index);
+        }
+
+        @Override
+        public JsonNumber getJsonNumber(int index) {
+            return (JsonNumber) get(index);
+        }
+
+        @Override
+        public JsonString getJsonString(int index) {
+            return (JsonString) get(index);
+        }
+
+        @Override
+        public <T extends JsonValue> List<T> getValuesAs(Class<T> clazz) {
+            final List<T> values = new ArrayList<>(size());
+
+            for (final JsonValue value : this) {
+                values.add(clazz.cast(value));
+            }
+
+            return values;
+        }
+
+        @Override
+        public <T, K extends JsonValue> List<T> getValuesAs(Function<K, T> func) {
+            final List<T> values = new ArrayList<>(size());
+
+            for (final JsonValue value : this) {
+                @SuppressWarnings("unchecked")
+                final K castValue = (K) value;
+                values.add(func.apply(castValue));
+            }
+
+            return values;
+        }
+
+        @Override
+        public String getString(int index) {
+            return getJsonString(index).getString();
+        }
+
+        @Override
+        public String getString(int index, String defaultValue) {
+            return index < size() && get(index) instanceof JsonString
+                    ? getJsonString(index).getString()
+                    : defaultValue;
+        }
+
+        @Override
+        public int getInt(int index) {
+            return getJsonNumber(index).intValue();
+        }
+
+        @Override
+        public int getInt(int index, int defaultValue) {
+            return index < size() && get(index) instanceof JsonNumber
+                    ? getJsonNumber(index).intValue()
+                    : defaultValue;
+        }
+
+        @Override
+        public boolean getBoolean(int index) {
+            return JsonValue.TRUE.equals(get(index));
+        }
+
+        @Override
+        public boolean getBoolean(int index, boolean defaultValue) {
+            return index < size() && (JsonValue.TRUE.equals(get(index)) || JsonValue.FALSE.equals(get(index)))
+                    ? JsonValue.TRUE.equals(get(index))
+                    : defaultValue;
+        }
+
+        @Override
+        public boolean isNull(int index) {
+            return JsonValue.NULL.equals(get(index));
+        }
+
+        @Override
+        public ValueType getValueType() {
+            return ValueType.ARRAY;
+        }
+
+        @Override
+        public String toString() {
+            return JsonProvider.instance().createArrayBuilder(this).build().toString();
+        }
     }
 }

@@ -17,6 +17,7 @@ package com.apicatalog.jsonld.framing;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 
@@ -28,6 +29,7 @@ import com.apicatalog.jsonld.lang.NodeObject;
 import com.apicatalog.jsonld.lang.ValueObject;
 
 import jakarta.json.JsonArray;
+import jakarta.json.JsonString;
 import jakarta.json.JsonStructure;
 import jakarta.json.JsonValue;
 
@@ -55,9 +57,10 @@ public final class FrameMatcher {
             return new ArrayList<>(subjects);
         }
 
+        final Collection<String> candidates = prefilter(subjects);
         final List<String> result = new ArrayList<>();
 
-        for (final String subject : subjects) {
+        for (final String subject : candidates) {
 
             if (match(state.getGraphMap().get(state.getGraphName(), subject))) {
                 result.add(subject);
@@ -84,7 +87,6 @@ public final class FrameMatcher {
 
                 if (JsonUtils.toStream(frame.get(property)).anyMatch(nodeValue.asJsonArray()::contains)
                         || frame.isWildCard(Keywords.ID)
-                        || frame.isNone(Keywords.ID)
                         ) {
 
                     if (requireAll) {
@@ -278,6 +280,60 @@ public final class FrameMatcher {
         }
 
         return !nonKeywordProperty || count > 0;
+    }
+
+    private Collection<String> prefilter(final Collection<String> subjects) {
+
+        if (subjects.size() <= 1) {
+            return subjects;
+        }
+
+        final Collection<String> candidates = idCandidates();
+        if (candidates != null) {
+            return filterSubjects(subjects, candidates);
+        }
+
+        return subjects;
+    }
+
+    private Collection<String> idCandidates() {
+        if (!frame.contains(Keywords.ID)
+                || frame.isWildCard(Keywords.ID)
+                || frame.isNone(Keywords.ID)) {
+            return null;
+        }
+
+        final Collection<String> candidates = new LinkedHashSet<>();
+
+        for (final JsonValue value : frame.getCollection(Keywords.ID)) {
+            if (JsonUtils.isString(value)) {
+                candidates.add(((JsonString) value).getString());
+            }
+        }
+
+        return candidates;
+    }
+
+    private static Collection<String> filterSubjects(Collection<String> subjects, Collection<String> candidates) {
+        final LinkedHashSet<String> candidateSet;
+
+        if (candidates instanceof LinkedHashSet) {
+            @SuppressWarnings("unchecked")
+            final LinkedHashSet<String> linkedHashSet = (LinkedHashSet<String>) candidates;
+            candidateSet = linkedHashSet;
+
+        } else {
+            candidateSet = new LinkedHashSet<>(candidates);
+        }
+        final List<String> filtered = new ArrayList<>(Math.min(subjects.size(), candidates.size()));
+
+        for (final String subject : subjects) {
+            if (candidateSet.contains(subject)) {
+                filtered.add(subject);
+            }
+        }
+
+        return filtered;
     }
 
 }
