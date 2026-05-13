@@ -19,6 +19,7 @@ import java.util.ArrayDeque;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
 
@@ -37,15 +38,17 @@ public final class FramingState {
 
     private NodeMap graphMap;
 
-    private Map<String, Map<String, Boolean>> done;
-
     private Deque<String> parents;
+    private Set<String> parentIndex;
+
+    private Map<String, Set<String>> uniqueEmbeds;
 
     private Map<String, Map<String, Map<String, Set<String>>>> reversePropertyIndex;
 
     public FramingState() {
-        this.done = new HashMap<>();
         this.parents = new ArrayDeque<>();
+        this.parentIndex = new LinkedHashSet<>();
+        this.uniqueEmbeds = new HashMap<>();
     }
 
     public FramingState(FramingState state) {
@@ -56,8 +59,9 @@ public final class FramingState {
         this.omitDefault = state.omitDefault;
         this.graphMap = state.graphMap;
         this.graphName = state.graphName;
-        this.done = state.done;
         this.parents =  state.parents;
+        this.parentIndex = state.parentIndex;
+        this.uniqueEmbeds = state.uniqueEmbeds;
         this.reversePropertyIndex = state.reversePropertyIndex;
     }
 
@@ -117,28 +121,31 @@ public final class FramingState {
         this.graphMap = graphMap;
     }
 
-    public boolean isDone(String subject) {
-        return done.containsKey(graphName) && done.get(graphName).containsKey(subject);
+    public boolean isEmbedded(String subject) {
+        return uniqueEmbeds.containsKey(graphName) && uniqueEmbeds.get(graphName).contains(subject);
     }
 
-    public void markDone(String subject) {
-        done.computeIfAbsent(graphName, x -> new HashMap<>()).put(subject, Boolean.TRUE);
+    public void markEmbedded(String subject) {
+        uniqueEmbeds.computeIfAbsent(graphName, x -> new LinkedHashSet<>()).add(subject);
     }
 
     public boolean isParent(String subject) {
-        return parents.contains(graphName + "@@@" +  subject);
+        return parentIndex.contains(parentKey(graphName, subject));
     }
 
     public void addParent(String subject) {
-        parents.push(graphName + "@@@" + subject);
+        final String parentKey = parentKey(graphName, subject);
+        parents.push(parentKey);
+        parentIndex.add(parentKey);
     }
 
     public void removeLastParent() {
-        parents.pop();
+        parentIndex.remove(parents.pop());
     }
 
-    public void clearDone() {
-        done.clear();
+    public void resetUniqueEmbeds() {
+        uniqueEmbeds.clear();
+        uniqueEmbeds.computeIfAbsent(graphName, x -> new LinkedHashSet<>());
     }
 
     public Set<String> getReversePropertySubjects(String graphName, String property, String value) {
@@ -162,5 +169,9 @@ public final class FramingState {
 
     public void setReversePropertyIndex(Map<String, Map<String, Map<String, Set<String>>>> index) {
         this.reversePropertyIndex = index;
+    }
+
+    private static String parentKey(String graphName, String subject) {
+        return graphName + "@@@" + subject;
     }
 }

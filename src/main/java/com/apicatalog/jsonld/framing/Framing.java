@@ -95,6 +95,10 @@ public final class Framing {
         // 4.
         for (final String id : Utils.index(matchedSubjects, ordered)) {
 
+            if (activeProperty == null && !state.isEmbedded()) {
+                state.resetUniqueEmbeds();
+            }
+
             final Map<String, JsonValue> node = state.getGraphMap().get(state.getGraphName(), id);
 
             final String nodeId = JsonUtils.isString(node.get(Keywords.ID))
@@ -105,13 +109,8 @@ public final class Framing {
             final JsonMapBuilder output = JsonMapBuilder.create();
             output.put(Keywords.ID, JsonProvider.instance().createValue(id));
 
-
-            if (activeProperty == null) {
-                state.clearDone();
-            }
-
             // 4.2.
-            if (!state.isEmbedded() && state.isDone(id))  {
+            if (!state.isEmbedded() && state.isEmbedded(id))  {
                 continue;
             }
 
@@ -129,14 +128,14 @@ public final class Framing {
             // 4.4.
             if (state.isEmbedded()
                     && JsonLdEmbed.ONCE == embed
-                    && state.isDone(id)
+                    && state.isEmbedded(id)
 
                     ) {
                 addToResult(parent, activeProperty, output.build());
                 continue;
             }
 
-            state.markDone(id);
+            state.markEmbedded(id);
             state.addParent(nodeId);
 
             // 4.5.
